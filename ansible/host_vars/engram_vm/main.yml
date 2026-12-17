@@ -29,7 +29,11 @@ vm_name: sentinel-engram
 vm_cores: 4
 vm_memory_mb: 8192          # stack limits ~6.6 GB + OS; ballooning off (JVM, LMDB)
 vm_os_disk_gb: 20           # system, Docker images
-vm_data_disk_gb: 60         # engram_data_base
+# engram_data_base on fast storage: Cortex LMDB is write-heavy — on an
+# HDD the first blocklist import was I/O bound (~40% iowait). Full
+# blocklist set ~5-10 GB in Cortex + Neo4j view; the Synapse Devops
+# Guide recommends keeping a volume under 50% used.
+vm_data_disk_gb: 25
 
 # --- Debian 13 cloud image (pinned) -----------------------------------
 debian_release: "20261217-2695"

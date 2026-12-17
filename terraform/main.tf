@@ -69,12 +69,14 @@ resource "proxmox_virtual_environment_vm" "engram" {
 
   # Data disk: Cortex LMDB, Neo4j store, sync state
   # (mounted at engram_data_base by ansible/00_bootstrap_vm.yml).
+  # Fast storage: LMDB is write-heavy; thin-provisioned with discard,
+  # so the pool only holds what is actually written.
   disk {
     interface    = "scsi1"
     datastore_id = local.cfg.vm_data_storage
-    file_format  = "qcow2"
     size         = local.cfg.vm_data_disk_gb
     discard      = "on"
+    ssd          = true
     iothread     = true
   }
 

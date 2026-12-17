@@ -14,7 +14,7 @@ proxmox_token_id: "sentinel-engram@pve!ansible"
 vm_id: 104                              # must match the token ACL /vms/<id>
 vm_bridge: vmbr0
 vm_os_storage: local-lvm                # fast storage (SSD/NVMe): system
-vm_data_storage: hdd-storage            # storage with content "images": data disk
+vm_data_storage: local-lvm              # data disk: fast storage too (Cortex LMDB is I/O bound); content "images"
 image_storage: local                    # dir storage with content "import"
 
 # --- Network -------------------------------------------------------

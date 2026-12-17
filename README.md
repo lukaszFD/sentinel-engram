@@ -76,11 +76,11 @@ Sentinel Engram runs on one Proxmox VM. **OpenTofu** (`terraform/`, provider `bp
 | Proxmox API token secret | `ansible/host_vars/engram_vm/vault.yml` (ansible-vault) | **no** |
 | Stack secrets (passwords, tunnel key, TLS) | `ansible/group_vars/all/vault.yml` (ansible-vault, from `tools/generate_vault.py`) | **no** |
 
-The VM: 4 cores, 8 GB RAM (no ballooning), 20 GB system disk on fast storage, 60 GB data disk at `/srv/sentinel-engram`, started on boot, `prevent_destroy` (the graph is long-term memory — rebuilding means removing that guard on purpose).
+The VM: 4 cores, 8 GB RAM (no ballooning), 20 GB system disk and 25 GB data disk at `/srv/sentinel-engram`, both on fast (SSD/NVMe) storage, started on boot, `prevent_destroy` (the graph is long-term memory — rebuilding means removing that guard on purpose).
 
 ### One-time setup — Proxmox (root)
 
-Replace `<fast-storage>`, `<data-storage>` and `<node>` with your values (the same as in `local.yml`).
+Replace `<fast-storage>`, `<data-storage>` and `<node>` with your values (the same as in `local.yml`; `<data-storage>` may be the same as `<fast-storage>` and needs content `images`).
 
 ```bash
 pveum role add EngramLab -privs "VM.Allocate VM.Audit VM.Console VM.PowerMgmt VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit VM.Config.Disk VM.Config.HWType VM.Config.Memory VM.Config.Network VM.Config.Options Datastore.AllocateSpace Datastore.Audit SDN.Use"
@@ -117,7 +117,7 @@ cd ../terraform && tofu init
 ```bash
 ./deploy.sh                                                   # tofu apply (VM) + ansible-playbook 00_main.yml
 cd ansible && ansible-playbook 07_cs_source_access.yml --limit cs_rpi5   # on Cyber Sentinel (owner, YubiKey)
-ansible-playbook ../tests/test_engram.yml                     # expect: RESULT: 14/14 passed
+ansible-playbook ../tests/test_engram.yml                     # expect: RESULT: 15/15 passed
 ```
 
 `terraform/tf.sh` runs `tofu` with the token from ansible-vault in the environment only. The n8n-agent API key is minted once and kept on the VM: `sudo cat /opt/sentinel-engram/secrets/n8n_apikey`. Nginx (80/443) and SSH accept connections only from `engram_allowed_net` (UFW + a `DOCKER-USER` rule, because Docker-published ports bypass UFW).

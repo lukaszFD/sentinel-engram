@@ -9,6 +9,7 @@
 #   P1  Proxmox: VM exists, named vm_name, running
 #   P2  Proxmox: cores, memory, balloon 0, start on boot
 #   P3  Proxmox: scsi0 on vm_os_storage, scsi1 on vm_data_storage, sizes from main.yml
+#   P4  Proxmox: storage pool of the data disk below 80% used (thin pools are overcommitted)
 #   N1  https://cortex.<suffix>/api/v1/active through Nginx -> active
 #   N2  https://neo4j.<suffix>/ through Nginx -> 200
 #   N3  http://<vm>/ -> 301 to https
@@ -49,6 +50,16 @@
       delegate_to: localhost
       no_log: true
       register: t_config
+
+    - name: Read the data disk's storage pool usage
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/storage/{{ vm_data_storage }}/status"
+        headers: { Authorization: "{{ pve_auth }}" }
+        validate_certs: false
+        status_code: [200, 403, 500]
+      delegate_to: localhost
+      no_log: true
+      register: t_pool
 
     - name: Cortex API through Nginx
       ansible.builtin.uri:
@@ -109,6 +120,8 @@
               t_config.status == 200
               and (t_config.json.data.scsi0 | default('')) is search('^' ~ vm_os_storage ~ ':.*size=' ~ vm_os_disk_gb ~ 'G')
               and (t_config.json.data.scsi1 | default('')) is search('^' ~ vm_data_storage ~ ':.*size=' ~ vm_data_disk_gb ~ 'G'),
+            'P4 pool ' ~ vm_data_storage ~ ' < 80% used (got ' ~ ((100 * t_pool.json.data.used / t_pool.json.data.total) | round(1) if t_pool.status == 200 else 'n/a') ~ '%)':
+              t_pool.status == 200 and (t_pool.json.data.used / t_pool.json.data.total) < 0.80,
             'N1 cortex.' ~ domain_suffix ~ ' /api/v1/active (got ' ~ (t_cortex.status | default('none')) ~ ')':
               (t_cortex.status | default(-1)) == 200 and (t_cortex.json.result.active | default(false)),
             'N2 neo4j.' ~ domain_suffix ~ ' = 200 (got ' ~ (t_neo4j.status | default('none')) ~ ')':
