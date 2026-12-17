@@ -73,13 +73,17 @@
     # SECTION 1 — SSH tunnel user
     # ============================================================
 
+    # Password field "*" = no usable password, account NOT locked.
+    # "!" would lock the account, and sshd then refuses it even with a
+    # valid key ("User ... not allowed because account is locked"),
+    # which also counts as a failure for fail2ban.
     - name: "[07.1.1] Create tunnel system user (no login shell)"
       ansible.builtin.user:
         name: "{{ cs_tunnel_user }}"
         system: yes
         shell: /usr/sbin/nologin
         create_home: yes
-        password: "!"
+        password: "*"
 
     # exclusive: any other key for this user is removed.
     - name: "[07.1.2] Install restricted authorized_key"
@@ -95,6 +99,12 @@
     # a global AuthenticationMethods requiring a second factor, a
     # disabled TCP forwarding or an AllowUsers list would each break
     # the tunnel silently. This only reports — it never edits sshd.
+    - name: "[07.1.2b] Tunnel account must not be locked"
+      ansible.builtin.command: "passwd -S {{ cs_tunnel_user }}"
+      register: tunnel_pw_status
+      changed_when: false
+      failed_when: tunnel_pw_status.stdout.split()[1] == 'L'
+
     - name: "[07.1.3] Read effective sshd config for the tunnel user"
       ansible.builtin.command: >-
         sshd -T -C user={{ cs_tunnel_user }},host=engram,addr={{ engram_clients | first }}
