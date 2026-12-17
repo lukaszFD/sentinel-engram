@@ -99,11 +99,13 @@
     # a global AuthenticationMethods requiring a second factor, a
     # disabled TCP forwarding or an AllowUsers list would each break
     # the tunnel silently. This only reports — it never edits sshd.
+    # sshd treats a password field starting with "!" as locked.
+    # (`passwd -S` reports "L" for "*" too, so it cannot be used here.)
     - name: "[07.1.2b] Tunnel account must not be locked"
-      ansible.builtin.command: "passwd -S {{ cs_tunnel_user }}"
+      ansible.builtin.shell: "getent shadow {{ cs_tunnel_user }} | cut -d: -f2 | cut -c1"
       register: tunnel_pw_status
       changed_when: false
-      failed_when: tunnel_pw_status.stdout.split()[1] == 'L'
+      failed_when: tunnel_pw_status.stdout == '!'
 
     - name: "[07.1.3] Read effective sshd config for the tunnel user"
       ansible.builtin.command: >-
