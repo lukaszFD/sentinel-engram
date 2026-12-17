@@ -17,9 +17,9 @@
 #
 # Idempotency:
 #   - Users: upsert (create if missing, reset password + rules).
-#   - n8n API key: minted ONLY when vault_synapse_n8n_apikey is not
-#     defined, printed ONCE — same convention as the n8n Vault token
-#     in Cyber Sentinel 06.1. Save it to vault.yml afterwards.
+#   - n8n API key: minted ONLY when neither vault_synapse_n8n_apikey
+#     nor <remote_deploy_base>/secrets/n8n_apikey exists; saved to
+#     that root-only file, never printed.
 #
 # Storm queries below contain no interpolated user data — every
 # value is passed through opts.vars.
@@ -32,6 +32,7 @@
 
   vars:
     cortex_api: "https://127.0.0.1:4443/api/v1"
+    n8n_apikey_file: "{{ remote_deploy_base }}/secrets/n8n_apikey"
 
     storm_upsert_user: |
       $u = $lib.auth.users.byname($name)
@@ -120,10 +121,20 @@
       no_log: true
 
     # ============================================================
-    # SECTION 3 — n8n-agent API key (shown once)
+    # SECTION 3 — n8n-agent API key (minted once, kept on the VM)
+    # ------------------------------------------------------------
+    # The key is minted only when neither vault_synapse_n8n_apikey
+    # nor the key file exists, and is written to a root-only file
+    # instead of being printed (no secret in terminal or logs).
+    # Read it with: sudo cat {{ n8n_apikey_file }}
     # ============================================================
 
-    - name: "[04.3.3.1] Mint API key for n8n-agent (only if not saved in vault.yml)"
+    - name: "[04.3.3.1] Saved n8n-agent API key on the VM?"
+      ansible.builtin.stat:
+        path: "{{ n8n_apikey_file }}"
+      register: n8n_apikey_saved
+
+    - name: "[04.3.3.2] Mint API key for n8n-agent (only if none is saved)"
       ansible.builtin.uri:
         url: "{{ cortex_api }}/storm/call"
         method: GET
@@ -139,24 +150,26 @@
               name: "n8n-agent"
               keyname: "n8n-{{ inventory_hostname }}"
       register: n8n_apikey
-      when: vault_synapse_n8n_apikey is not defined or vault_synapse_n8n_apikey | length == 0
+      when:
+        - vault_synapse_n8n_apikey | default('') | length == 0
+        - not n8n_apikey_saved.stat.exists
       failed_when: n8n_apikey.json.status | default('') != 'ok'
       no_log: true
 
-    - name: "[04.3.3.2] Display n8n-agent API key (SAVE THIS NOW — shown only once)"
+    - name: "[04.3.3.3] Save it to {{ n8n_apikey_file }} (root, 0600)"
+      ansible.builtin.copy:
+        content: "{{ n8n_apikey.json.result }}\n"
+        dest: "{{ n8n_apikey_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: n8n_apikey is not skipped
+      no_log: true
+
+    - name: "[04.3.3.4] Where the n8n-agent API key is"
       ansible.builtin.debug:
         msg:
-          - "============================================================"
-          - "  SYNAPSE API KEY — n8n-agent @ {{ inventory_hostname }}"
-          - "============================================================"
-          - "  Key:  {{ n8n_apikey.json.result }}"
-          - ""
-          - "  Header:   X-API-KEY: <key>"
-          - "  Endpoint: https://cortex.{{ domain_suffix }}/api/v1/storm/call"
-          - "  Rights:   view.read + node.tag.add/del under ai.* only"
-          - ""
-          - "  ACTION REQUIRED: add to vault.yml (per host if dev and"
-          - "  prod keys should differ) so re-runs do not mint another:"
-          - "    vault_synapse_n8n_apikey: \"<key above>\""
-          - "============================================================"
+          - "n8n-agent API key: sudo cat {{ n8n_apikey_file }} on {{ inventory_hostname }}"
+          - "Header X-API-KEY, endpoint https://cortex.{{ domain_suffix }}/api/v1/storm/call"
+          - "Rights: view.read + node.tag.add/del under ai.* only"
       when: n8n_apikey is not skipped

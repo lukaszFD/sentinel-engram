@@ -11,13 +11,15 @@
 # ------------------------------------------------------------
 project_name: "sentinel-engram"
 
-# Local clone of this repository on the control host (Linux Mint).
-engram_repo_source_dir: "/home/hunter/IdeaProjects/sentinel-engram"
+# This repository on the control host (resolved from the playbook
+# location, so any clone path and OS works).
+engram_repo_source_dir: "{{ playbook_dir | dirname }}"
 
 # Local clone of Cyber Sentinel. Used ONLY to read the Pi-hole
 # adlists (single source of truth for blocklists — Engram never
-# keeps its own copy).
-cs_repo_source_dir: "/home/hunter/IdeaProjects/cyber-sentinel"
+# keeps its own copy). Default: next to this repository; override
+# in host_vars/engram_vm/local.yml.
+cs_repo_source_dir: "{{ playbook_dir | dirname | dirname }}/cyber-sentinel"
 cs_adlists_file: "{{ cs_repo_source_dir }}/config/pihole/adlists.txt"
 
 # ------------------------------------------------------------
@@ -31,16 +33,6 @@ deployment_user: "{{ ansible_user }}"
 engram_data_base: "/srv/{{ project_name }}"
 
 # ------------------------------------------------------------
-# [VARS.PROXMOX] Dev VM restore (restore_proxmox.yml)
-# ------------------------------------------------------------
-# Intentionally NOT defaulted: a wrong VMID would overwrite another
-# VM (e.g. Cyber Sentinel's dev VM, VMID 100). The restore play
-# fails fast until this is set.
-# engram_dev_vm_id: <VMID of the Sentinel Engram dev VM>
-proxmox_node: "local"
-backup_storage: "backups-seagate"
-
-# ------------------------------------------------------------
 # [VARS.NETWORK] Docker network
 # ------------------------------------------------------------
 # Distinct from Cyber Sentinel's 10.10.10.0/24 so both stacks can
@@ -52,7 +44,7 @@ engram_ip_neo4j: "10.20.20.11"
 engram_ip_nginx: "10.20.20.100"
 
 # Hostnames: cortex.<suffix>, neo4j.<suffix>
-domain_suffix: "{{ 'engram.local' if inventory_hostname in groups['engram-dev'] else 'engram.prod' }}"
+domain_suffix: "engram.prod"
 
 # ------------------------------------------------------------
 # [VARS.IMAGES] Container images — pinned by tag AND digest
@@ -79,7 +71,7 @@ image_nginx: "nginx:1.30.4@sha256:09cc2702709e6388d979d8030e3ab4eb1ceb699b2dced2
 image_python: "python:3.12-slim-trixie@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f"
 
 # ------------------------------------------------------------
-# [VARS.LIMITS] Memory budget — ZimaBoard 2 has 8 GB, soldered
+# [VARS.LIMITS] Memory budget — the Engram VM has 8 GB
 # ------------------------------------------------------------
 # cortex 3g + neo4j 2.5g + sync 1g + nginx 128m ≈ 6.6 GB,
 # leaving ~1.4 GB for the OS and page cache.

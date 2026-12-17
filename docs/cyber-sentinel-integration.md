@@ -17,12 +17,20 @@ Nothing is created in, altered in or granted on `cyber_sentinel` or `cyber_senti
 ## Why an SSH tunnel instead of publishing port 5432
 
 - `postgres_db` has no published port in `docker-compose-cyber-sentinel.yml`.
-- A Docker-published port would bypass UFW, because Docker writes its own iptables rules. Limiting it to the ZimaBoard would need a `DOCKER-USER` rule.
+- A Docker-published port would bypass UFW, because Docker writes its own iptables rules. Limiting it to the Engram VM would need a `DOCKER-USER` rule on the Pi.
 - The tunnel exists only while a sync run is in progress. It needs no change to the Cyber Sentinel compose file or firewall, and it encrypts the connection.
 
-## Making it permanent in the Cyber Sentinel repository
+## Running playbook 07 on production
 
-The Cyber Sentinel dev VM is restored from backup before every dev deploy, which removes the schema and the tunnel user. Until the steps below are done, run `07_cs_source_access.yml --limit cs_dev_vm` after every Cyber Sentinel dev deploy.
+Engram reads from the production Cyber Sentinel (`cs_rpi5`). Its SSH login uses the owner's YubiKey, so playbook 07 is run by the owner, not by automation:
+
+```bash
+cd ansible && ansible-playbook 07_cs_source_access.yml --limit cs_rpi5
+```
+
+Run it once after the first Engram deploy, and again whenever `vault_cs_tunnel_public_key`, `vault_cs_pg_reader_password` or the Engram VM address changes. Until then the first sync (playbook 06) and test check S1 fail with a tunnel or login error.
+
+## Making it permanent in the Cyber Sentinel repository
 
 1. Copy `config/cyber-sentinel/db_engram_export.sql` to `config/postgres/` in Cyber Sentinel.
 2. Add a render + execute step for it to `04_3b_db_postgres.yml`, after `db_ai_pipeline.sql`. The template needs `cs_pg_reader_user` and `vault_cs_pg_reader_password` in Cyber Sentinel's vars.
@@ -33,10 +41,8 @@ The Cyber Sentinel dev VM is restored from backup before every dev deploy, which
 Add these records in Cyber Sentinel (`config/dns/dnsmasq.d` or the Pi-hole UI):
 
 ```
-<ZimaBoard IP>  cortex.engram.prod
-<ZimaBoard IP>  neo4j.engram.prod
-<dev VM IP>     cortex.engram.local
-<dev VM IP>     neo4j.engram.local
+<Engram VM IP>  cortex.engram.prod
+<Engram VM IP>  neo4j.engram.prod
 ```
 
 n8n on the Pi reaches the Cortex API through `https://cortex.engram.prod`.

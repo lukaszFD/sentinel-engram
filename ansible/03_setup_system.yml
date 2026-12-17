@@ -7,8 +7,8 @@
 #             Synapse Devops Guide (LMDB is memory-mapped), and a
 #             storage sanity check for the data directory.
 #
-# Target:     ZimaBoard 2 (Intel N150) and the Proxmox dev VM — both
-#             x86_64. The Synapse Cortex image is published for
+# Target:     the Engram VM on Proxmox (x86_64, Debian 13).
+#             The Synapse Cortex image is published for
 #             linux/amd64 only; this playbook fails fast on anything
 #             else instead of letting the image pull fail later.
 # ============================================================
@@ -50,8 +50,8 @@
           - gnupg
           - lsb-release
           - python3-docker          # community.docker.* modules
+          - python3-debian          # deb822_repository
           - htop
-          - smartmontools           # SATA SSD health
           - fail2ban
           - jq
         state: present
@@ -61,25 +61,17 @@
     # SECTION 2 — Docker Engine
     # ============================================================
 
-    - name: "[03.2.1] Create directory for Docker GPG key"
-      ansible.builtin.file:
-        path: /etc/apt/keyrings
-        state: directory
-        mode: '0755'
-
-    - name: "[03.2.2] Add Docker official GPG key"
-      ansible.builtin.get_url:
-        url: https://download.docker.com/linux/debian/gpg
-        dest: /etc/apt/keyrings/docker.asc
-        mode: '0644'
-
-    - name: "[03.2.3] Add Docker APT repository"
-      ansible.builtin.apt_repository:
-        repo: >
-          deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc]
-          https://download.docker.com/linux/debian
-          {{ ansible_distribution_release }}
-          stable
+    # deb822 source (Debian 13 default format); the module stores
+    # the signing key next to the .sources file.
+    - name: "[03.2.1] Add Docker APT repository (deb822, signed)"
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris: https://download.docker.com/linux/debian
+        suites: "{{ ansible_distribution_release }}"
+        components: stable
+        architectures: amd64
+        signed_by: https://download.docker.com/linux/debian/gpg
         state: present
 
     - name: "[03.2.4] Install Docker Engine and Compose plugin"
@@ -121,10 +113,10 @@
     # ============================================================
     # SECTION 4 — Data directory + storage check
     # ------------------------------------------------------------
-    # Warns (does not fail) when the data dir sits on eMMC. The
-    # ZimaBoard 2 832 has 32 GB eMMC; the full blocklist graph plus
-    # Synapse's backup headroom (the Devops Guide recommends keeping
-    # usage under 50% of the volume) will not fit there.
+    # Fails when the data dir is not the VM's data disk (mounted by
+    # 00_bootstrap_vm.yml): the blocklist graph plus Synapse's backup
+    # headroom (the Devops Guide recommends keeping usage under 50%
+    # of the volume) must not land on the small system disk.
     # ============================================================
 
     - name: "[03.4.1] Create data base directory"
@@ -135,18 +127,18 @@
         group: root
         mode: '0755'
 
-    - name: "[03.4.2] Resolve block device backing the data directory"
-      ansible.builtin.command: "findmnt -no SOURCE --target {{ engram_data_base }}"
-      register: data_dev
+    - name: "[03.4.2] Filesystem label behind the data directory"
+      ansible.builtin.shell: "findmnt -no SOURCE --target {{ engram_data_base }} | xargs -r blkid -s LABEL -o value"
+      register: data_label
       changed_when: false
 
-    - name: "[03.4.3] Warn if data directory is on eMMC"
-      ansible.builtin.debug:
-        msg:
-          - "WARNING: {{ engram_data_base }} is on {{ data_dev.stdout }} (eMMC)."
-          - "Mount the SATA SSD there (or change engram_data_base in host_vars)"
-          - "before the first blocklist sync."
-      when: "'mmcblk' in data_dev.stdout"
+    - name: "[03.4.3] Data directory must be on the data disk"
+      ansible.builtin.assert:
+        that: data_label.stdout | trim == engram_data_label
+        fail_msg: >-
+          {{ engram_data_base }} is not on the data disk (label {{ engram_data_label }},
+          got '{{ data_label.stdout | trim }}'). Run 00_bootstrap_vm.yml first.
+        quiet: true
 
     - name: "[03.4.4] Report free space on data volume"
       ansible.builtin.command: "df -h --output=size,avail,pcent {{ engram_data_base }}"

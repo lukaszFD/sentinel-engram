@@ -1,0 +1,37 @@
+---
+# ============================================================
+# Sentinel Engram — host vars: engram_vm (Proxmox VM)
+# ============================================================
+# Committed: sizing, pinned image, stack settings of this host.
+# Site settings (addresses, users, keys, storages): local.yml
+# (gitignored; template local.yml.example). Proxmox token secret:
+# vault.yml here (ansible-vault). Stack secrets:
+# group_vars/all/vault.yml. OpenTofu (terraform/) reads main.yml
+# and local.yml too.
+# ============================================================
+
+# --- Stack -----------------------------------------------------------
+# Which Cyber Sentinel instance this Engram reads from (an
+# inventory_hostname of the [cs_sources] group).
+cs_source_host: "cs_rpi5"
+
+# Data directory (Cortex LMDB, Neo4j store, sync state) — the VM's
+# second disk, formatted and mounted by 00_bootstrap_vm.yml.
+engram_data_base: "/srv/sentinel-engram"
+engram_data_disk: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+engram_data_label: engram-data
+
+# Full blocklist ingest (0 = all lists).
+engram_blocklist_limit: 0
+
+# --- VM (OpenTofu) ----------------------------------------------------
+vm_name: sentinel-engram
+vm_cores: 4
+vm_memory_mb: 8192          # stack limits ~6.6 GB + OS; ballooning off (JVM, LMDB)
+vm_os_disk_gb: 20           # system, Docker images
+vm_data_disk_gb: 60         # engram_data_base
+
+# --- Debian 13 cloud image (pinned) -----------------------------------
+debian_release: "20261217-2695"
+debian_image_sha512: 95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
+# Import volume name: debian-13-genericcloud-amd64-<debian_release>.qcow2 (see README).

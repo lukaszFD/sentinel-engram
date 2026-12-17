@@ -18,14 +18,12 @@
 #   The tunnel needs no change to Cyber Sentinel's compose file or
 #   firewall and encrypts the connection.
 #
-# Usage:
-#   ansible-playbook 07_cs_source_access.yml --limit cs_rpi5     # prod
-#   ansible-playbook 07_cs_source_access.yml --limit cs_dev_vm   # dev
+# Usage (the owner runs it — production SSH uses a YubiKey):
+#   ansible-playbook 07_cs_source_access.yml --limit cs_rpi5
 #
-# RE-RUN AFTER EVERY CYBER SENTINEL DEV DEPLOY: CS dev_vm is restored
-#   from backup, which removes both the tunnel user and the export
-#   schema. (Permanent fix: ship db_engram_export.sql through Cyber
-#   Sentinel's own 04.3b — see docs/cyber-sentinel-integration.md.)
+# Re-run when the tunnel key, the reader password or the Engram VM
+#   address changes. (Permanent fix: ship db_engram_export.sql through
+#   Cyber Sentinel's own 04.3b — see docs/cyber-sentinel-integration.md.)
 # ============================================================
 
 - name: 07 - Grant Sentinel Engram read access on Cyber Sentinel
