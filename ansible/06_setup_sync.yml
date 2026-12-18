@@ -55,7 +55,28 @@
     # SECTION 2 — First quick pass
     # ============================================================
 
+    # Only the very first deploy needs a quick pass; afterwards the
+    # timer owns the sync. A verdict watermark in the state DB means a
+    # pass already succeeded (keeps re-deploys at changed=0).
+    - name: "[06.2.0] Check whether a sync pass already succeeded"
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import sqlite3, sys
+            try:
+                db = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+                row = db.execute("SELECT v FROM kv WHERE k = 'verdict_last_scan'").fetchone()
+            except sqlite3.Error:
+                row = None
+            print("synced" if row else "never")
+          - "{{ engram_data_base }}/sync_state/engram_state.db"
+      register: sync_state_check
+      changed_when: false
+
     - name: "[06.2.1] Run first sync pass (verdicts, dns, project)"
+      when: sync_state_check.stdout == 'never'
       ansible.builtin.command:
         cmd: >-
           docker compose -f docker-compose-{{ project_name }}.yml -p {{ project_name }}
@@ -66,6 +87,7 @@
       changed_when: first_sync.rc == 0
 
     - name: "[06.2.2] Report first sync result"
+      when: first_sync is not skipped
       ansible.builtin.debug:
         msg: >-
           {{ 'First sync OK.' if first_sync.rc == 0 else
