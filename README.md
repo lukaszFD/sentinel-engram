@@ -57,9 +57,9 @@ It links AI threat verdicts, home DNS activity and Pi-hole blocklists in a **Ver
 
 ## 📚 Project Documentation
 
-Sentinel Engram is documented as part of the Cyber Sentinel project site, together with its architecture, data model, deployment and integration with the main platform:
+Architecture, data model, sync worker, deployment, operations, Cypher queries and the integration with Cyber Sentinel:
 
-👉 **[Cyber Sentinel project homepage](https://lukaszfd.github.io/cyber-sentinel/)**
+👉 **[Sentinel Engram documentation](https://lukaszfd.github.io/sentinel-engram/)** (MkDocs sources in `docs/`)
 
 *Note: Information is being added successively as the project evolves.*
 

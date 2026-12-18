@@ -23,7 +23,7 @@
 #
 # Re-run when the tunnel key, the reader password or the Engram VM
 #   address changes. (Permanent fix: ship db_engram_export.sql through
-#   Cyber Sentinel's own 04.3b — see docs/cyber-sentinel-integration.md.)
+#   Cyber Sentinel's own 04.3b — see docs/integration.md.)
 # ============================================================
 
 - name: 07 - Grant Sentinel Engram read access on Cyber Sentinel

@@ -22,3 +22,6 @@ __pycache__/
 # IDE (only .idea/.gitignore is tracked)
 .idea/*
 !.idea/.gitignore
+
+# MkDocs build output
+site/
