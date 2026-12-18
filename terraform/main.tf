@@ -35,7 +35,7 @@ resource "proxmox_virtual_environment_vm" "engram" {
   description = "Sentinel Engram (CTI knowledge graph). Managed by OpenTofu + Ansible."
   tags        = ["sentinel-engram"]
 
-  on_boot = true # long-term memory of Cyber Sentinel: always on
+  on_boot = false # on demand: start the VM, the sync timer catches up after boot
   started = true
   # Keep the token's ACL on /vms/<vm_id> when the VM is destroyed: with
   # purge, Proxmox drops it and the least-privilege token can no longer

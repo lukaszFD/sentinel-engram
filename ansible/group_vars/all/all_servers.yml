@@ -133,7 +133,8 @@ cs_tunnel_user: "engram-tunnel"
 # [VARS.SYNC] Worker behaviour
 # ------------------------------------------------------------
 # systemd timer: first run N minutes after boot, then every hour.
-engram_sync_on_boot: "5min"
+# The VM runs on demand: every start triggers a catch-up sync.
+engram_sync_on_boot: "2min"
 engram_sync_interval: "1h"
 
 # Verdict watermark overlap — rows re-read on every run so late

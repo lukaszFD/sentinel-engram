@@ -7,7 +7,7 @@
 # check failed. Read-only: changes nothing on Proxmox or the VM.
 #
 #   P1  Proxmox: VM exists, named vm_name, running
-#   P2  Proxmox: cores, memory, balloon 0, start on boot
+#   P2  Proxmox: cores, memory, balloon 0, no start on boot (on demand)
 #   P3  Proxmox: scsi0 on vm_os_storage, scsi1 on vm_data_storage, sizes from main.yml
 #   P4  Proxmox: storage pool of the data disk below 80% used (thin pools are overcommitted)
 #   N1  https://cortex.<suffix>/api/v1/active through Nginx -> active
@@ -110,12 +110,12 @@
           {{ {
             'P1 VM exists, name ' ~ vm_name ~ ', running':
               t_status.status == 200 and t_status.json.data.name == vm_name and t_status.json.data.status == 'running',
-            'P2 cores ' ~ vm_cores ~ ', memory ' ~ vm_memory_mb ~ ', balloon 0, onboot on':
+            'P2 cores ' ~ vm_cores ~ ', memory ' ~ vm_memory_mb ~ ', balloon 0, onboot off':
               t_config.status == 200
               and (t_config.json.data.cores | int) == vm_cores
               and (t_config.json.data.memory | int) == vm_memory_mb
               and (t_config.json.data.balloon | default(-1) | int) == 0
-              and (t_config.json.data.onboot | default(0) | int) == 1,
+              and (t_config.json.data.onboot | default(0) | int) == 0,
             'P3 scsi0 ' ~ vm_os_disk_gb ~ 'G ' ~ vm_os_storage ~ ', scsi1 ' ~ vm_data_disk_gb ~ 'G ' ~ vm_data_storage:
               t_config.status == 200
               and (t_config.json.data.scsi0 | default('')) is search('^' ~ vm_os_storage ~ ':.*size=' ~ vm_os_disk_gb ~ 'G')

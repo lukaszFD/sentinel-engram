@@ -76,7 +76,7 @@ Sentinel Engram runs on one Proxmox VM. **OpenTofu** (`terraform/`, provider `bp
 | Proxmox API token secret | `ansible/host_vars/engram_vm/vault.yml` (ansible-vault) | **no** |
 | Stack secrets (passwords, tunnel key, TLS) | `ansible/group_vars/all/vault.yml` (ansible-vault, from `tools/generate_vault.py`) | **no** |
 
-The VM: 4 cores, 8 GB RAM (no ballooning), 20 GB system disk and 25 GB data disk at `/srv/sentinel-engram`, both on fast (SSD/NVMe) storage, started on boot, `prevent_destroy` (the graph is long-term memory — rebuilding means removing that guard on purpose).
+The VM: 4 cores, 8 GB RAM (no ballooning), 20 GB system disk and 25 GB data disk at `/srv/sentinel-engram`, both on fast (SSD/NVMe) storage, `prevent_destroy` (the graph is long-term memory — rebuilding means removing that guard on purpose).
 
 ### One-time setup — Proxmox (root)
 
@@ -111,6 +111,17 @@ ansible-vault create host_vars/engram_vm/vault.yml                      # proxmo
 python3 tools/generate_vault.py                                          # stack secrets, never printed (needs PyYAML + ansible-vault)
 cd ../terraform && tofu init
 ```
+
+### On demand
+
+The VM does not start with Proxmox (`on_boot = false`). Start it when you need the graph: the sync timer runs a catch-up pass 2 minutes after boot (watermark-based, so a long gap just means more rows), then every hour while it runs. Shut the VM down when done. Run it at least monthly: Cyber Sentinel keeps `dns_queries` for 3 months.
+
+```bash
+ssh <user>@<engram-ip> 'sudo systemctl start sentinel-engram-sync'   # sync now (waits until done)
+ssh <user>@<engram-ip> 'sudo journalctl -fu sentinel-engram-sync'    # follow it
+```
+
+Saved Cypher queries for the Neo4j Browser: [`queries/`](queries/).
 
 ### Build, connect, test
 
