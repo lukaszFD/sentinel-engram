@@ -38,7 +38,8 @@
     <img alt="Nginx" src="https://img.shields.io/badge/Proxy-Nginx%201.30-009639?style=flat-square&logo=nginx&logoColor=white" style="margin-left:6px;">
     <img alt="Ansible Vault" src="https://img.shields.io/badge/Secrets-Ansible%20Vault-EE0000?style=flat-square&logo=ansible&logoColor=white" style="margin-left:6px;">
     <img alt="n8n" src="https://img.shields.io/badge/Integration-n8n-EA4B71?style=flat-square&logo=n8n&logoColor=white" style="margin-left:6px;">
-    <img alt="ZimaBoard" src="https://img.shields.io/badge/Host-ZimaBoard%202%20(x86)-37474f?style=flat-square" style="margin-left:6px;">
+    <img alt="Proxmox" src="https://img.shields.io/badge/Host-Proxmox%20VM-E57000?style=flat-square&logo=proxmox&logoColor=white" style="margin-left:6px;">
+    <img alt="OpenTofu" src="https://img.shields.io/badge/VM-OpenTofu-FFDA18?style=flat-square&logo=opentofu&logoColor=black" style="margin-left:6px;">
   </p>
 
 </div>
@@ -56,11 +57,81 @@ It links AI threat verdicts, home DNS activity and Pi-hole blocklists in a **Ver
 
 ## 📚 Project Documentation
 
-Sentinel Engram is documented as part of the Cyber Sentinel project site, together with its architecture, data model, deployment and integration with the main platform:
+Architecture, data model, sync worker, deployment, operations, Cypher queries and the integration with Cyber Sentinel:
 
-👉 **[Cyber Sentinel project homepage](https://lukaszfd.github.io/cyber-sentinel/)**
+👉 **[Sentinel Engram documentation](https://lukaszfd.github.io/sentinel-engram/)** (MkDocs sources in `docs/`)
 
 *Note: Information is being added successively as the project evolves.*
+
+---
+
+## 🚀 Deployment
+
+Sentinel Engram runs on one Proxmox VM. **OpenTofu** (`terraform/`, provider `bpg/proxmox`) owns the VM; **Ansible** (`ansible/`) owns everything inside it; `tests/test_engram.yml` proves the result.
+
+| What | Where | In git |
+|---|---|---|
+| VM sizing, pinned Debian 13 image | `ansible/host_vars/engram_vm/main.yml` | yes |
+| Site: Proxmox address/node/storages, VM IP, DNS, SSH user and key | `ansible/host_vars/engram_vm/local.yml` (+ `cs_rpi5/local.yml`) | **no** — copy the `.example` files |
+| Proxmox API token secret | `ansible/host_vars/engram_vm/vault.yml` (ansible-vault) | **no** |
+| Stack secrets (passwords, tunnel key, TLS) | `ansible/group_vars/all/vault.yml` (ansible-vault, from `tools/generate_vault.py`) | **no** |
+
+The VM: 4 cores, 8 GB RAM (no ballooning), 20 GB system disk and 25 GB data disk at `/srv/sentinel-engram`, both on fast (SSD/NVMe) storage, `prevent_destroy` (the graph is long-term memory — rebuilding means removing that guard on purpose).
+
+### One-time setup — Proxmox (root)
+
+Replace `<fast-storage>`, `<data-storage>` and `<node>` with your values (the same as in `local.yml`; `<data-storage>` may be the same as `<fast-storage>` and needs content `images`).
+
+```bash
+pveum role add EngramLab -privs "VM.Allocate VM.Audit VM.Console VM.PowerMgmt VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit VM.Config.Disk VM.Config.HWType VM.Config.Memory VM.Config.Network VM.Config.Options Datastore.AllocateSpace Datastore.Audit SDN.Use"
+pveum user add sentinel-engram@pve --comment "sentinel-engram automation"
+for p in /vms/104 /storage/local /storage/<fast-storage> /storage/<data-storage> /sdn/zones/localnetwork/vmbr0; do pveum acl modify $p -user sentinel-engram@pve -role EngramLab; done
+pveum user token add sentinel-engram@pve ansible --privsep 0       # note the secret
+
+# Storage content types (once per Proxmox, needs Sys.Modify)
+pvesm set local --content vztmpl,iso,backup,import
+pvesm set <data-storage> --content backup,images
+
+# Pinned Debian 13 cloud image as an import volume (checksum verified by Proxmox)
+pvesh create /nodes/<node>/storage/local/download-url --content import \
+  --filename debian-13-genericcloud-amd64-20261217-2695.qcow2 \
+  --url https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2 \
+  --checksum 95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42 --checksum-algorithm sha512
+```
+
+### One-time setup — control machine
+
+```bash
+brew install opentofu                                   # or your package manager
+cd ansible
+cp host_vars/engram_vm/local.yml.example host_vars/engram_vm/local.yml   # edit
+cp host_vars/cs_rpi5/local.yml.example   host_vars/cs_rpi5/local.yml     # edit
+openssl rand -base64 32 > .vault_pass && chmod 600 .vault_pass          # keep a copy in a password manager
+ansible-vault create host_vars/engram_vm/vault.yml                      # proxmox_token_secret: "<secret>"
+python3 tools/generate_vault.py                                          # stack secrets, never printed (needs PyYAML + ansible-vault)
+cd ../terraform && tofu init
+```
+
+### On demand
+
+The VM does not start with Proxmox (`on_boot = false`). Start it when you need the graph: the sync timer runs a catch-up pass 2 minutes after boot (watermark-based, so a long gap just means more rows), then every hour while it runs. Shut the VM down when done. Run it at least monthly: Cyber Sentinel keeps `dns_queries` for 3 months.
+
+```bash
+ssh <user>@<engram-ip> 'sudo systemctl start sentinel-engram-sync'   # sync now (waits until done)
+ssh <user>@<engram-ip> 'sudo journalctl -fu sentinel-engram-sync'    # follow it
+```
+
+Saved Cypher queries for the Neo4j Browser: [`queries/`](queries/).
+
+### Build, connect, test
+
+```bash
+./deploy.sh                                                   # tofu apply (VM) + ansible-playbook 00_main.yml
+cd ansible && ansible-playbook 07_cs_source_access.yml --limit cs_rpi5   # on Cyber Sentinel (owner, YubiKey)
+ansible-playbook ../tests/test_engram.yml                     # expect: RESULT: 15/15 passed
+```
+
+`terraform/tf.sh` runs `tofu` with the token from ansible-vault in the environment only. The n8n-agent API key is minted once and kept on the VM: `sudo cat /opt/sentinel-engram/secrets/n8n_apikey`. Nginx (80/443) and SSH accept connections only from `engram_allowed_net` (UFW + a `DOCKER-USER` rule, because Docker-published ports bypass UFW).
 
 ---
 ## 🔗 Related Links

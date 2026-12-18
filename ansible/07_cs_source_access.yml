@@ -18,14 +18,12 @@
 #   The tunnel needs no change to Cyber Sentinel's compose file or
 #   firewall and encrypts the connection.
 #
-# Usage:
-#   ansible-playbook 07_cs_source_access.yml --limit cs_rpi5     # prod
-#   ansible-playbook 07_cs_source_access.yml --limit cs_dev_vm   # dev
+# Usage (the owner runs it — production SSH uses a YubiKey):
+#   ansible-playbook 07_cs_source_access.yml --limit cs_rpi5
 #
-# RE-RUN AFTER EVERY CYBER SENTINEL DEV DEPLOY: CS dev_vm is restored
-#   from backup, which removes both the tunnel user and the export
-#   schema. (Permanent fix: ship db_engram_export.sql through Cyber
-#   Sentinel's own 04.3b — see docs/cyber-sentinel-integration.md.)
+# Re-run when the tunnel key, the reader password or the Engram VM
+#   address changes. (Permanent fix: ship db_engram_export.sql through
+#   Cyber Sentinel's own 04.3b — see docs/integration.md.)
 # ============================================================
 
 - name: 07 - Grant Sentinel Engram read access on Cyber Sentinel
@@ -75,13 +73,17 @@
     # SECTION 1 — SSH tunnel user
     # ============================================================
 
+    # Password field "*" = no usable password, account NOT locked.
+    # "!" would lock the account, and sshd then refuses it even with a
+    # valid key ("User ... not allowed because account is locked"),
+    # which also counts as a failure for fail2ban.
     - name: "[07.1.1] Create tunnel system user (no login shell)"
       ansible.builtin.user:
         name: "{{ cs_tunnel_user }}"
         system: yes
         shell: /usr/sbin/nologin
         create_home: yes
-        password: "!"
+        password: "*"
 
     # exclusive: any other key for this user is removed.
     - name: "[07.1.2] Install restricted authorized_key"
@@ -97,6 +99,14 @@
     # a global AuthenticationMethods requiring a second factor, a
     # disabled TCP forwarding or an AllowUsers list would each break
     # the tunnel silently. This only reports — it never edits sshd.
+    # sshd treats a password field starting with "!" as locked.
+    # (`passwd -S` reports "L" for "*" too, so it cannot be used here.)
+    - name: "[07.1.2b] Tunnel account must not be locked"
+      ansible.builtin.shell: "getent shadow {{ cs_tunnel_user }} | cut -d: -f2 | cut -c1"
+      register: tunnel_pw_status
+      changed_when: false
+      failed_when: tunnel_pw_status.stdout == '!'
+
     - name: "[07.1.3] Read effective sshd config for the tunnel user"
       ansible.builtin.command: >-
         sshd -T -C user={{ cs_tunnel_user }},host=engram,addr={{ engram_clients | first }}

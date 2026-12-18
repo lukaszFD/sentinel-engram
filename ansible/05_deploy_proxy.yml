@@ -5,7 +5,7 @@
 # Purpose:    Public (LAN) entry point for:
 #               https://cortex.<suffix>  → Synapse HTTP API (+ /api/v1/mcp)
 #               https://neo4j.<suffix>   → Neo4j Browser + Bolt/WebSocket
-#             <suffix> = engram.local (dev) / engram.prod (prod).
+#             <suffix> = domain_suffix (group_vars, default engram.prod).
 #
 # Depends on: 04.2 (network + upstream containers), vault_<svc>_cert /
 #             vault_<svc>_key in vault.yml for every service below.

@@ -1,0 +1,89 @@
+site_name: Sentinel Engram
+site_description: Long-term CTI memory of Cyber Sentinel — Vertex Synapse graph with a Neo4j view
+site_url: https://lukaszfd.github.io/sentinel-engram/
+repo_url: https://github.com/lukaszFD/sentinel-engram
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  font:
+    text: Merriweather Sans
+    code: Red Hat Mono
+  icon:
+    logo: material/brain
+  palette:
+    # Dark mode
+    - scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Dark mode
+      primary: deep purple
+      accent: green
+
+    # Light mode
+    - scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Light mode
+      primary: deep purple
+      accent: deep orange
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - content.code.copy
+    - navigation.footer
+
+plugins:
+  - search
+  - minify:
+      minify_html: true
+
+nav:
+  - Home: index.md
+  - Architecture: architecture.md
+  - "Data Model": data-model.md
+  - "Sync Worker": sync.md
+  - Deployment: deployment.md
+  - Operations: operations.md
+  - "Cypher Queries": queries.md
+  - "Cyber Sentinel Integration": integration.md
+  - Security: security.md
+  - Testing: testing.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/linkedin
+      link: https://www.linkedin.com/in/lukaszfd84/
+      name: My LinkedIn Profile
+    - icon: fontawesome/solid/globe
+      link: https://lukaszfd.github.io/ICYB_PW/
+      name: My Cybersecurity Blog
+    - icon: fontawesome/brands/github
+      link: https://github.com/lukaszFD
+      name: My GitHub Projects
+
+markdown_extensions:
+  - attr_list
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - admonition
+  - pymdownx.details
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - tables
+
+copyright: Copyright &copy; 2026 Lukasz Dejko

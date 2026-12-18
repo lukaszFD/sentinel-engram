@@ -1,0 +1,4 @@
+---
+# Template of host_vars/engram_vm/vault.yml (ansible-vault encrypted, gitignored).
+# Create it with: ansible-vault create host_vars/engram_vm/vault.yml
+proxmox_token_secret: ''   # secret of the token in proxmox_token_id (local.yml)

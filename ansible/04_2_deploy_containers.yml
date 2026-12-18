@@ -23,15 +23,29 @@
         chdir: "{{ remote_deploy_base }}"
       changed_when: false
 
+    # compose prints "Built" even when every layer is cached, and with
+    # the containerd image store (Docker 29 default) the image ID
+    # changes on every build too. The layer list only changes when
+    # the content does, so it decides "changed".
+    - name: "[04.2.1.2a] Sync worker image layers before build"
+      ansible.builtin.command:
+        cmd: "docker image inspect -f '{{ '{{' }}json .RootFS.Layers{{ '}}' }}' {{ project_name }}/sync:local"
+      register: sync_image_before
+      changed_when: false
+      failed_when: false
+
     - name: "[04.2.1.2] Build sync worker image"
       ansible.builtin.command:
         cmd: "{{ compose_cmd }} --profile sync build engram-sync"
         chdir: "{{ remote_deploy_base }}"
-      register: sync_build
-      changed_when: "'Built' in sync_build.stderr or 'Built' in sync_build.stdout"
+      changed_when: false
 
-    # --wait blocks until both healthchecks pass (Cortex first boot
-    # generates its TLS cert and root user; Neo4j initializes /data).
+    - name: "[04.2.1.2b] Sync worker image layers after build"
+      ansible.builtin.command:
+        cmd: "docker image inspect -f '{{ '{{' }}json .RootFS.Layers{{ '}}' }}' {{ project_name }}/sync:local"
+      register: sync_image_after
+      changed_when: sync_image_after.stdout != sync_image_before.stdout
+
     - name: "[04.2.1.3] Start Cortex and Neo4j (wait for healthy)"
       ansible.builtin.command:
         cmd: "{{ compose_cmd }} up -d --wait --wait-timeout 600 engram-cortex engram-neo4j"

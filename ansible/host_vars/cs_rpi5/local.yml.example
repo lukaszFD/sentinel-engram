@@ -1,0 +1,8 @@
+---
+# ============================================================
+# cs_rpi5 — the Cyber Sentinel host Engram reads from (gitignored
+# copy: local.yml). Only playbook 07 connects to it; the sync
+# worker uses ansible_host for its SSH tunnel.
+# ============================================================
+ansible_host: 192.0.2.2
+ansible_user: csadmin

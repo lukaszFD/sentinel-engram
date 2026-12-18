@@ -1,0 +1,39 @@
+---
+# ============================================================
+# Sentinel Engram — Proxmox API token check (read-only)
+# ============================================================
+# Shows what the token in proxmox_token_id may do, whether the
+# storages are prepared and whether the pinned Debian image is
+# present. Never prints the secret (no_log).
+# Run from ansible/: ansible-playbook tools/check_proxmox_token.yml
+# ============================================================
+- name: Check the Proxmox API token
+  hosts: engram_vm
+  gather_facts: false
+  vars:
+    pve_api: "https://{{ proxmox_host }}:8006/api2/json"
+    pve_auth: "PVEAPIToken={{ proxmox_token_id }}={{ proxmox_token_secret }}"
+    image_volid: "{{ image_storage }}:import/debian-13-genericcloud-amd64-{{ debian_release }}.qcow2"
+  tasks:
+    - name: Query the API
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/{{ item }}"
+        headers: { Authorization: "{{ pve_auth }}" }
+        validate_certs: false
+      delegate_to: localhost
+      no_log: true
+      register: pve_q
+      loop:
+        - version
+        - access/permissions
+        - "nodes/{{ proxmox_node }}/storage"
+        - "nodes/{{ proxmox_node }}/storage/{{ image_storage }}/content?content=import"
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          version: "{{ pve_q.results[0].json.data.version }}"
+          permission_paths: "{{ pve_q.results[1].json.data | list | sort }}"
+          vm_privileges: "{{ (pve_q.results[1].json.data['/vms/' ~ vm_id] | default({})) | list | sort | join(' ') }}"
+          storages: "{{ pve_q.results[2].json.data | map(attribute='storage') | zip(pve_q.results[2].json.data | map(attribute='content')) | map('join', ': ') | list }}"
+          image: "{{ image_volid }} {{ 'PRESENT' if image_volid in (pve_q.results[3].json.data | map(attribute='volid') | list) else 'MISSING' }}"

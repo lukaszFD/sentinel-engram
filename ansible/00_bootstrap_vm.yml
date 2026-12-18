@@ -1,0 +1,54 @@
+---
+# ============================================================
+# Sentinel Engram — Playbook 00.0 — Bootstrap the VM
+# ============================================================
+# Purpose:    First steps on the VM created by OpenTofu (terraform/):
+#             wait for SSH and cloud-init, then format and mount the
+#             data disk at engram_data_base BEFORE anything writes
+#             there (Cortex LMDB, Neo4j store, sync state).
+#
+# Idempotent: mkfs only on a disk without a filesystem; the mount is
+#             declarative (fstab by label, nofail).
+# ============================================================
+
+- name: 00.0 - Bootstrap the Engram VM
+  hosts: all_servers
+  become: yes
+  gather_facts: no
+
+  tasks:
+    - name: "[00.0.1] Wait for SSH"
+      ansible.builtin.wait_for_connection: { timeout: 300 }
+
+    # rc 2 = done with recoverable errors: Proxmox's generated user-data
+    # uses the deprecated 'user' key, which cloud-init reports as such.
+    - name: "[00.0.2] Wait for cloud-init"
+      ansible.builtin.command: cloud-init status --wait
+      register: ci_status
+      changed_when: false
+      failed_when: ci_status.rc not in [0, 2]
+
+    - name: "[00.0.3] Data disk present"
+      ansible.builtin.stat:
+        path: "{{ engram_data_disk }}"
+      register: data_disk
+
+    - name: "[00.0.4] Fail without the data disk"
+      ansible.builtin.assert:
+        that: data_disk.stat.exists
+        fail_msg: "{{ engram_data_disk }} not found — the VM needs its second disk (terraform/main.tf, scsi1)."
+        quiet: true
+
+    - name: "[00.0.5] ext4 on the data disk (label {{ engram_data_label }})"
+      community.general.filesystem:
+        dev: "{{ engram_data_disk }}"
+        fstype: ext4
+        opts: "-L {{ engram_data_label }} -m 0"
+
+    - name: "[00.0.6] Mount it at {{ engram_data_base }}"
+      ansible.posix.mount:
+        path: "{{ engram_data_base }}"
+        src: "LABEL={{ engram_data_label }}"
+        fstype: ext4
+        opts: defaults,noatime,nofail
+        state: mounted

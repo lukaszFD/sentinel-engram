@@ -1,0 +1,204 @@
+---
+# ============================================================
+# Sentinel Engram — acceptance test of the Engram VM and stack
+# ============================================================
+# Run from ansible/:  ansible-playbook ../tests/test_engram.yml
+# Every check prints PASS/FAIL; the play fails at the end if any
+# check failed. Read-only: changes nothing on Proxmox or the VM.
+#
+#   P1  Proxmox: VM exists, named vm_name, running
+#   P2  Proxmox: cores, memory, balloon 0, no start on boot (on demand)
+#   P3  Proxmox: scsi0 on vm_os_storage, scsi1 on vm_data_storage, sizes from main.yml
+#   P4  Proxmox: storage pool of the data disk below 80% used (thin pools are overcommitted)
+#   N1  https://cortex.<suffix>/api/v1/active through Nginx -> active
+#   N2  https://neo4j.<suffix>/ through Nginx -> 200
+#   N3  http://<vm>/ -> 301 to https
+#   N4  Cortex/Neo4j ports 4443, 27492, 7474, 7687 NOT reachable from the LAN
+#   V1  containers: engram-cortex + engram-neo4j healthy, engram-nginx running
+#   V2  engram_data_base on the data disk (label engram_data_label)
+#   V3  Neo4j schema: >= 5 constraints
+#   V4  sync timer enabled and active
+#   V5  ufw active, deny incoming, no rule open to Anywhere
+#   V6  DOCKER-USER drops new connections from outside engram_allowed_net
+#   S1  last FINISHED sync run succeeded (needs playbook 07 on the Cyber Sentinel source)
+# ============================================================
+
+- name: Test — Proxmox and network (from the control host)
+  hosts: engram_vm
+  gather_facts: false
+  vars:
+    pve_api: "https://{{ proxmox_host }}:8006/api2/json/nodes/{{ proxmox_node }}"
+    pve_auth: "PVEAPIToken={{ proxmox_token_id }}={{ proxmox_token_secret }}"
+    vm_ip: "{{ vm_ip_cidr | split('/') | first }}"
+  tasks:
+    - name: Read VM status
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/qemu/{{ vm_id }}/status/current"
+        headers: { Authorization: "{{ pve_auth }}" }
+        validate_certs: false
+        status_code: [200, 403, 500]
+      delegate_to: localhost
+      no_log: true
+      register: t_status
+
+    - name: Read VM config
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/qemu/{{ vm_id }}/config"
+        headers: { Authorization: "{{ pve_auth }}" }
+        validate_certs: false
+        status_code: [200, 403, 500]
+      delegate_to: localhost
+      no_log: true
+      register: t_config
+
+    - name: Read the data disk's storage pool usage
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/storage/{{ vm_data_storage }}/status"
+        headers: { Authorization: "{{ pve_auth }}" }
+        validate_certs: false
+        status_code: [200, 403, 500]
+      delegate_to: localhost
+      no_log: true
+      register: t_pool
+
+    - name: Cortex API through Nginx
+      ansible.builtin.uri:
+        url: "https://{{ vm_ip }}/api/v1/active"
+        headers: { Host: "cortex.{{ domain_suffix }}" }
+        validate_certs: false
+        timeout: 10
+        status_code: [-1, 200, 301, 401, 403, 404, 502, 503]
+      delegate_to: localhost
+      register: t_cortex
+      failed_when: false
+
+    - name: Neo4j Browser through Nginx
+      ansible.builtin.uri:
+        url: "https://{{ vm_ip }}/"
+        headers: { Host: "neo4j.{{ domain_suffix }}" }
+        validate_certs: false
+        timeout: 10
+        status_code: [-1, 200, 301, 401, 403, 404, 502, 503]
+      delegate_to: localhost
+      register: t_neo4j
+      failed_when: false
+
+    - name: HTTP redirect
+      ansible.builtin.uri:
+        url: "http://{{ vm_ip }}/"
+        headers: { Host: "cortex.{{ domain_suffix }}" }
+        follow_redirects: none
+        timeout: 10
+        status_code: [-1, 200, 301, 302, 404]
+      delegate_to: localhost
+      register: t_redirect
+      failed_when: false
+
+    - name: Internal ports must stay closed to the LAN
+      ansible.builtin.wait_for:
+        host: "{{ vm_ip }}"
+        port: "{{ item }}"
+        timeout: 3
+      delegate_to: localhost
+      loop: [4443, 27492, 7474, 7687]
+      register: t_internal
+      failed_when: false
+
+    - name: Evaluate
+      ansible.builtin.set_fact:
+        t_results: >-
+          {{ {
+            'P1 VM exists, name ' ~ vm_name ~ ', running':
+              t_status.status == 200 and t_status.json.data.name == vm_name and t_status.json.data.status == 'running',
+            'P2 cores ' ~ vm_cores ~ ', memory ' ~ vm_memory_mb ~ ', balloon 0, onboot off':
+              t_config.status == 200
+              and (t_config.json.data.cores | int) == vm_cores
+              and (t_config.json.data.memory | int) == vm_memory_mb
+              and (t_config.json.data.balloon | default(-1) | int) == 0
+              and (t_config.json.data.onboot | default(0) | int) == 0,
+            'P3 scsi0 ' ~ vm_os_disk_gb ~ 'G ' ~ vm_os_storage ~ ', scsi1 ' ~ vm_data_disk_gb ~ 'G ' ~ vm_data_storage:
+              t_config.status == 200
+              and (t_config.json.data.scsi0 | default('')) is search('^' ~ vm_os_storage ~ ':.*size=' ~ vm_os_disk_gb ~ 'G')
+              and (t_config.json.data.scsi1 | default('')) is search('^' ~ vm_data_storage ~ ':.*size=' ~ vm_data_disk_gb ~ 'G'),
+            'P4 pool ' ~ vm_data_storage ~ ' < 80% used (got ' ~ ((100 * t_pool.json.data.used / t_pool.json.data.total) | round(1) if t_pool.status == 200 else 'n/a') ~ '%)':
+              t_pool.status == 200 and (t_pool.json.data.used / t_pool.json.data.total) < 0.80,
+            'N1 cortex.' ~ domain_suffix ~ ' /api/v1/active (got ' ~ (t_cortex.status | default('none')) ~ ')':
+              (t_cortex.status | default(-1)) == 200 and (t_cortex.json.result.active | default(false)),
+            'N2 neo4j.' ~ domain_suffix ~ ' = 200 (got ' ~ (t_neo4j.status | default('none')) ~ ')':
+              (t_neo4j.status | default(-1)) == 200,
+            'N3 http -> 301 https (got ' ~ (t_redirect.status | default('none')) ~ ')':
+              (t_redirect.status | default(-1)) == 301 and (t_redirect.location | default('')) is search('^https://'),
+            'N4 ports 4443/27492/7474/7687 closed to the LAN (open: ' ~ (t_internal.results | selectattr('state', 'defined') | map(attribute='item') | list | join(',')) ~ ')':
+              t_internal.results | selectattr('state', 'defined') | list | length == 0
+          } }}
+
+- name: Test — inside the VM (SSH)
+  hosts: engram_vm
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  tasks:
+    - name: Collect state
+      ansible.builtin.shell: |
+        set -u
+        st() { docker inspect -f '{{ '{{' }}.State.Status{{ '}}' }}/{{ '{{' }}if .State.Health{{ '}}' }}{{ '{{' }}.State.Health.Status{{ '}}' }}{{ '{{' }}else{{ '}}' }}none{{ '{{' }}end{{ '}}' }}' "$1" 2>/dev/null || echo missing; }
+        echo "CORTEX=$(st engram-cortex)"
+        echo "NEO4J=$(st engram-neo4j)"
+        echo "NGINX=$(st engram-nginx)"
+        echo "DATALABEL=$(findmnt -n -o SOURCE --target {{ engram_data_base }} | xargs -r blkid -s LABEL -o value 2>/dev/null)"
+        echo "DATAMNT=$(findmnt -n -o TARGET --target {{ engram_data_base }})"
+        echo "CONSTRAINTS=$(docker exec engram-neo4j cypher-shell -a bolt://localhost:7687 -u neo4j -p "$NEO4J_PW" --format plain 'SHOW CONSTRAINTS YIELD name RETURN count(name)' 2>/dev/null | tail -1)"
+        echo "TIMER=$(systemctl is-enabled sentinel-engram-sync.timer 2>/dev/null)/$(systemctl is-active sentinel-engram-sync.timer 2>/dev/null)"
+        echo "UFW=$(ufw status verbose 2>/dev/null | grep -E '^(Status|Default):' | tr '\n' ' ')"
+        echo "UFWANY=$(ufw status 2>/dev/null | grep -cE 'Anywhere( \(v6\))?$')"
+        echo "DOCKERUSER=$(iptables -S DOCKER-USER 2>/dev/null | grep -c -- '! -s {{ engram_allowed_net }} .*-j DROP')"
+        echo "SYNC=$(systemctl show sentinel-engram-sync.service -p Result --value 2>/dev/null)/$(systemctl show sentinel-engram-sync.service -p ExecMainStatus --value 2>/dev/null)/$(systemctl show sentinel-engram-sync.service -p ExecMainExitTimestampMonotonic --value 2>/dev/null)"
+      args: { executable: /bin/bash }
+      environment:
+        NEO4J_PW: "{{ vault_neo4j_password | default('') }}"
+      register: t_vm
+      changed_when: false
+      failed_when: false
+      no_log: true   # environment holds the Neo4j password
+
+    - name: Parse
+      ansible.builtin.set_fact:
+        v: "{{ dict(t_vm.stdout_lines | default([]) | map('regex_replace', '^([A-Z0-9]+)=(.*)$', '\\1\u0001\\2') | map('split', '\u0001') | list) }}"
+
+    - name: Evaluate
+      ansible.builtin.set_fact:
+        t_vm_results: >-
+          {{ {
+            'V1 containers (got: cortex ' ~ (v.CORTEX | default('')) ~ ', neo4j ' ~ (v.NEO4J | default('')) ~ ', nginx ' ~ (v.NGINX | default('')) ~ ')':
+              (v.CORTEX | default('')) == 'running/healthy' and (v.NEO4J | default('')) == 'running/healthy'
+              and (v.NGINX | default('')) is search('^running/'),
+            'V2 ' ~ engram_data_base ~ ' on label ' ~ engram_data_label ~ ' (got: ' ~ (v.DATALABEL | default('')) ~ ' ' ~ (v.DATAMNT | default('')) ~ ')':
+              (v.DATALABEL | default('')) == engram_data_label and (v.DATAMNT | default('')) == engram_data_base,
+            'V3 Neo4j constraints >= 5 (got: ' ~ (v.CONSTRAINTS | default('none')) ~ ')':
+              (v.CONSTRAINTS | default('0') | int) >= 5,
+            'V4 sync timer enabled/active (got: ' ~ (v.TIMER | default('none')) ~ ')':
+              (v.TIMER | default('')) == 'enabled/active',
+            'V5 ufw active, deny incoming, no Anywhere rule (got: ' ~ (v.UFW | default('none') | trim) ~ '; anywhere=' ~ (v.UFWANY | default('?')) ~ ')':
+              'Status: active' in (v.UFW | default('')) and 'deny (incoming)' in (v.UFW | default(''))
+              and (v.UFWANY | default('1')) == '0',
+            'V6 DOCKER-USER drops non-' ~ engram_allowed_net ~ ' (rules: ' ~ (v.DOCKERUSER | default('0')) ~ ')':
+              (v.DOCKERUSER | default('0') | int) >= 1,
+            'S1 last finished sync run OK (result/status/exit-ts, got: ' ~ (v.SYNC | default('none')) ~ ')':
+              (v.SYNC | default('')) is search('^success/0/[1-9]')
+          } }}
+      when: t_vm is not unreachable
+
+    - name: Mark VM checks unreachable
+      ansible.builtin.set_fact:
+        t_vm_results: { 'V1-V6, S1 VM unreachable over SSH': false }
+      when: t_vm is unreachable
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: "{{ (t_results | combine(t_vm_results)) | dict2items | map(attribute='key') | zip((t_results | combine(t_vm_results)) | dict2items | map(attribute='value') | map('ternary', 'PASS', 'FAIL')) | map('reverse') | map('join', '  ') | list + ['RESULT: ' ~ ((t_results | combine(t_vm_results)) | dict2items | selectattr('value') | list | length) ~ '/' ~ ((t_results | combine(t_vm_results)) | length) ~ ' passed'] }}"
+
+    - name: Fail if any check failed
+      ansible.builtin.assert:
+        that: (t_results | combine(t_vm_results)).values() | select('equalto', false) | list | length == 0
+        fail_msg: "Sentinel Engram test FAILED"
+        success_msg: "Sentinel Engram test PASSED"
