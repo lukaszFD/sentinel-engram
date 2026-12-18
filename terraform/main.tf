@@ -37,8 +37,12 @@ resource "proxmox_virtual_environment_vm" "engram" {
 
   on_boot = true # long-term memory of Cyber Sentinel: always on
   started = true
-  machine = "q35"
-  bios    = "seabios"
+  # Keep the token's ACL on /vms/<vm_id> when the VM is destroyed: with
+  # purge, Proxmox drops it and the least-privilege token can no longer
+  # re-create the VM (403) until root re-grants it.
+  purge_on_destroy = false
+  machine          = "q35"
+  bios             = "seabios"
 
   operating_system { type = "l26" }
   agent { enabled = false } # no guest agent: Ansible needs only SSH
