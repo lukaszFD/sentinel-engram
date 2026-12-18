@@ -55,9 +55,6 @@ extra:
     - icon: fontawesome/brands/linkedin
       link: https://www.linkedin.com/in/lukaszfd84/
       name: My LinkedIn Profile
-    - icon: fontawesome/solid/globe
-      link: https://lukaszfd.github.io/ICYB_PW/
-      name: My Cybersecurity Blog
     - icon: fontawesome/brands/github
       link: https://github.com/lukaszFD
       name: My GitHub Projects

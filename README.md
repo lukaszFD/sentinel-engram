@@ -137,7 +137,6 @@ ansible-playbook ../tests/test_engram.yml                     # expect: RESULT: 
 ## 🔗 Related Links
 
 * **Cyber Sentinel:** [lukaszFD/cyber-sentinel](https://github.com/lukaszFD/cyber-sentinel)
-* **Main Blog:** [Cyber Security](https://lukaszfd.github.io/ICYB_PW/)
 * **GitHub Profile:** [lukaszFD](https://github.com/lukaszFD)
 
 ---
