@@ -22,7 +22,7 @@ ssh <user>@<engram-ip> 'sudo journalctl -fu sentinel-engram-sync'     # follow i
 A good run ends with:
 
 ```
-engram-sync finished OK: verdicts dns project blocklists project
+engram-sync finished OK: verdicts dns project blocklists project findings
 ```
 
 Other useful commands on the VM:

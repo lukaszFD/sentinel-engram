@@ -7,7 +7,10 @@
 #   dns         DNS resolutions seen at home -> Synapse (inet:fqdn .seen, inet:dns:a/aaaa, #cs.seen)
 #   blocklists  Pi-hole adlists              -> Synapse (#rep.blocklist.<slug>), incremental + resumable
 #   project     Synapse                      -> Neo4j read-model (visualization)
-#   all         verdicts dns project blocklists project
+#   findings    rules over the graph and the lists -> Cyber Sentinel
+#               (engram_inbox.engram_submit, role engram_writer); --dry-run
+#               prints them instead
+#   all         verdicts dns project blocklists project findings
 #
 # Security model:
 #   - Every Storm query is a constant string. Values from Cyber
@@ -18,7 +21,8 @@
 #   - Try-operators (?=) make Synapse skip values that fail type
 #     normalization instead of aborting the whole batch.
 #   - Postgres access is read-only (engram_reader role) over an SSH
-#     tunnel that exists only while this process runs.
+#     tunnel that exists only while this process runs. The phase
+#     `findings` uses a second role that may run one function.
 #
 # State (SQLite, /state/engram_state.db):
 #   kv          watermarks (verdicts, dns)
@@ -26,6 +30,8 @@
 #   bl_domains  last ingested domain set per list (for diffs)
 #   bl_pending  queued add/del operations — committed per batch, so a
 #               shutdown mid-ingest resumes where it stopped
+#   bl_added    domains a malware / phishing list added later (120 days)
+#   findings    what was handed in to Cyber Sentinel already
 # ============================================================
 
 import argparse
@@ -70,6 +76,8 @@ CS_PG_TARGET = ENV.get("CS_PG_TARGET", "10.10.10.9:5432")
 CS_PG_DATABASE = ENV.get("CS_PG_DATABASE", "cyber_intelligence")
 CS_PG_USER = ENV.get("CS_PG_USER", "engram_reader")
 CS_PG_PASSWORD = ENV.get("CS_PG_PASSWORD", "")
+CS_PG_WRITER_USER = ENV.get("CS_PG_WRITER_USER", "engram_writer")
+CS_PG_WRITER_PASSWORD = ENV.get("CS_PG_WRITER_PASSWORD", "")  # empty = nothing is handed in
 TUNNEL_KEY = ENV.get("TUNNEL_KEY", "/secrets/cs_tunnel_key")
 TUNNEL_LOCAL_PORT = int(ENV.get("TUNNEL_LOCAL_PORT", "15432"))
 
@@ -89,6 +97,9 @@ BLOCKLIST_MAX_BYTES = int(ENV.get("BLOCKLIST_MAX_BYTES", str(300 * 1024 * 1024))
 BLOCKLIST_SHRINK_GUARD = float(ENV.get("BLOCKLIST_SHRINK_GUARD", "0.5"))
 
 NEO4J_MAX_NODES = int(ENV.get("NEO4J_MAX_NODES", "20000"))
+
+FINDING_DAYS = int(ENV.get("FINDING_DAYS", "90"))
+FINDING_MAX_SHARED = int(ENV.get("FINDING_MAX_SHARED", "10"))  # more domains on one address = CDN or hosting
 
 HTTP_TIMEOUT = (10, 600)  # (connect, read) seconds
 
@@ -247,13 +258,13 @@ class PgTunnel(contextlib.AbstractContextManager):
         return False
 
     @staticmethod
-    def connect():
+    def connect(user=CS_PG_USER, password=CS_PG_PASSWORD):
         return psycopg.connect(
             host="127.0.0.1",
             port=TUNNEL_LOCAL_PORT,
             dbname=CS_PG_DATABASE,
-            user=CS_PG_USER,
-            password=CS_PG_PASSWORD,
+            user=user,
+            password=password,
             connect_timeout=10,
             application_name="sentinel-engram-sync",
         )
@@ -277,6 +288,10 @@ class State:
                 slug TEXT, fqdn TEXT, PRIMARY KEY (slug, fqdn)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS bl_pending (
                 slug TEXT, fqdn TEXT, op TEXT, PRIMARY KEY (slug, fqdn)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS bl_added (
+                slug TEXT, fqdn TEXT, added_at INTEGER, PRIMARY KEY (slug, fqdn)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS findings (
+                rule TEXT, subject TEXT, sent_at INTEGER, PRIMARY KEY (rule, subject)) WITHOUT ROWID;
             """
         )
         self.db.commit()
@@ -442,6 +457,17 @@ def normalize_url(url):
     return url
 
 
+# Lists of malware, phishing and fraud kept by people who look at the domains
+# themselves. Not here: collections of other lists and the own list of Cyber
+# Sentinel, which would count one opinion twice.
+MALWARE_LISTS = ("hole.cert.pl/", "/kadhosts/", "antimalwarehosts", "phishing.army/", "notrack-malware",
+                 "rpilist-malware", "rpilist-phishing", "/spam404/", "lists.cyberhost.uk/")
+
+
+def is_malware_list(url):
+    return any(part in url.lower() for part in MALWARE_LISTS)
+
+
 def list_slug(url):
     u = urllib.parse.urlparse(url)
     host = u.netloc.lower().removeprefix("www.")
@@ -573,6 +599,13 @@ def refresh_list(state, slug, url):
             "INSERT OR REPLACE INTO bl_pending (slug, fqdn, op) "
             "SELECT ?, fqdn, 'del' FROM (SELECT fqdn FROM bl_domains WHERE slug = ? "
             "EXCEPT SELECT fqdn FROM bl_new)", (slug, slug))
+        # For the finding `listed_later`. The first import of a list says
+        # nothing about when its domains were added.
+        if row and is_malware_list(url):
+            db.execute("DELETE FROM bl_added WHERE added_at < ?", (now - 120 * 86400,))
+            db.execute(
+                "INSERT OR REPLACE INTO bl_added (slug, fqdn, added_at) SELECT ?, fqdn, ? FROM "
+                "(SELECT fqdn FROM bl_new EXCEPT SELECT fqdn FROM bl_domains WHERE slug = ?)", (slug, now, slug))
         db.execute("DELETE FROM bl_domains WHERE slug = ?", (slug,))
         db.execute("INSERT INTO bl_domains (slug, fqdn) SELECT ?, fqdn FROM bl_new", (slug,))
         db.execute(
@@ -747,23 +780,185 @@ def phase_project(cortex):
 
 
 # ============================================================
+# Phase: findings (rules -> Cyber Sentinel)
+# ============================================================
+# Fixed rules, no AI: Cyber Sentinel explains the findings in a report.
+#   neighbour      asked for at home, harmless so far, on no list, but shares a
+#                  public address with a malicious domain
+#   listed_later   asked for at home, then put on a malware / phishing list
+#   verdict_gap    every verdict harmless, but on two malware / phishing lists
+#   idle_list      a list against ads and tracking that covers no domain asked
+#                  for at home that the other lists do not cover too. Lists
+#                  against malware are left out: no hit is what one hopes for.
+# A finding is handed in once. Lists are compared by exact name.
+
+STORM_SEEN = "inet:fqdn#cs.seen"
+STORM_BAD = "inet:fqdn#cs.malicious"
+STORM_BAD_DNS = (
+    "inet:fqdn#cs.malicious -> inet:dns:a -> inet:ipv4 | uniq | -> inet:dns:a",
+    "inet:fqdn#cs.malicious -> inet:dns:aaaa -> inet:ipv6 | uniq | -> inet:dns:aaaa",
+)
+MAX_SUBMIT = 200  # limit of engram_submit()
+
+
+def day(ms):
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).date().isoformat()
+
+
+def find_neighbours(home, malicious, listed, dns_rows, since_ms):
+    """dns_rows: (fqdn, ip, last_seen ms) of every address a malicious domain uses."""
+    by_ip = {}
+    for fqdn, ip, last in dns_rows:
+        if (last or 0) >= since_ms and ipaddress.ip_address(ip).is_global:
+            by_ip.setdefault(ip, set()).add(fqdn)
+    found = {}
+    for names in by_ip.values():
+        bad = names & malicious
+        if not bad or len(names) > FINDING_MAX_SHARED:
+            continue
+        for name in names - bad:
+            if name in home and name not in listed:
+                found.setdefault(name, set()).update(bad)
+    return {n: {"neighbours": sorted(bad)[:10]} for n, bad in found.items()}
+
+
+def find_listed_later(home, on_malware, added):
+    """on_malware: fqdn -> lists that have it now; added: (slug, fqdn) -> ms."""
+    found = {}
+    for name, slugs in on_malware.items():
+        dates = [added.get((slug, name)) for slug in slugs]
+        # On one of them already at the first query, or since an unknown day.
+        if name in home and all(d and d > home[name]["first"] for d in dates):
+            found[name] = {"lists": sorted(slugs)[:10], "listed_on": day(min(dates))}
+    return found
+
+
+def find_verdict_gaps(home, on_malware):
+    return {n: {"lists": sorted(slugs)[:10], "score": home[n]["score"]} for n, slugs in on_malware.items()
+            if len(slugs) >= 2 and n in home and not home[n]["malicious"]
+            and home[n]["score"] is not None and home[n]["score"] <= 2}
+
+
+def find_idle_lists(covered, exact, sizes, skip):
+    """covered: slug -> home domains it covers, parents included; exact: the same
+    without parents. Smallest list first, and a list that was found no longer
+    counts for the others, so all of them can be removed together."""
+    left, found = set(sizes), {}
+    for slug in sorted(sizes, key=lambda s: (sizes[s], s)):
+        if slug in skip:
+            continue
+        others = set().union(*(exact.get(s, set()) for s in left if s != slug))
+        if covered.get(slug, set()) <= others:
+            left.discard(slug)
+            found[slug] = {"domains": len(covered.get(slug, ())), "days": FINDING_DAYS}
+    return found
+
+
+def collect_findings(cortex, state):
+    now_ms = int(time.time() * 1000)
+    since_ms = now_ms - FINDING_DAYS * 86400_000
+    home, oldest = {}, now_ms
+    for ndef, info in cortex.nodes(STORM_SEEN):
+        props, _ = domain_props(info)
+        if props["first_seen"] is None:
+            continue
+        oldest = min(oldest, props["first_seen"])
+        if props["last_seen"] >= since_ms:
+            home[ndef[1]] = {"first": props["first_seen"], "last": props["last_seen"],
+                             "malicious": props["malicious"], "score": props["score"]}
+
+    # Home domains (and their parents) against the lists in use now.
+    sources = dict(load_sources())
+    sizes = {slug: n for slug, n in state.db.execute("SELECT slug, domains FROM bl_lists") if slug in sources}
+    db = state.db
+    db.execute("CREATE TEMP TABLE IF NOT EXISTS home_names (name TEXT, fqdn TEXT, PRIMARY KEY (name, fqdn)) WITHOUT ROWID")
+    db.execute("DELETE FROM home_names")
+    db.executemany("INSERT OR IGNORE INTO home_names VALUES (?, ?)",
+                   ((".".join(parts[i:]), f) for f in home for parts in [f.split(".")] for i in range(len(parts) - 1)))
+    covered, exact, listed = {}, {}, set()
+    for slug in sizes:
+        for name, fqdn in db.execute("SELECT h.name, h.fqdn FROM home_names h CROSS JOIN bl_domains b "
+                                     "WHERE b.slug = ? AND b.fqdn = h.name", (slug,)):
+            covered.setdefault(slug, set()).add(fqdn)
+            if name == fqdn:
+                exact.setdefault(slug, set()).add(fqdn)
+                listed.add(fqdn)
+    db.commit()
+    malware = {slug for slug, url in sources.items() if is_malware_list(url)}
+    on_malware = {}
+    for slug in malware:
+        for name in exact.get(slug, ()):
+            on_malware.setdefault(name, set()).add(slug)
+    added = {(s, f): at * 1000 for s, f, at in db.execute("SELECT slug, fqdn, added_at FROM bl_added")
+             if f in on_malware}
+
+    malicious = {ndef[1] for ndef, _ in cortex.nodes(STORM_BAD)}
+    dns_rows = []
+    for query in STORM_BAD_DNS:
+        for ndef, info in cortex.nodes(query):
+            p = info.get("props", {})
+            ip = str(ipaddress.IPv4Address(int(p["ipv4"]))) if "ipv4" in p else p.get("ipv6")
+            if ip and "fqdn" in p:
+                dns_rows.append((p["fqdn"], ip, (p.get(".seen") or [None, None])[1]))
+
+    found = {
+        "listed_later": find_listed_later(home, on_malware, added),
+        "verdict_gap": find_verdict_gaps(home, on_malware),
+        "neighbour": find_neighbours(home, malicious, listed, dns_rows, since_ms),
+    }
+    # Says something only after FINDING_DAYS of history.
+    if oldest < since_ms:
+        skip = {s for s, url in sources.items() if s in malware or re.search(r"malicious|malware|phish|suspicious", url.lower())}
+        found["idle_list"] = find_idle_lists(covered, exact, sizes, skip)
+    for rule, rows in found.items():
+        for name, facts in sorted(rows.items()):
+            if name in home and rule != "idle_list":
+                facts.update(first_seen=day(home[name]["first"]), last_seen=day(home[name]["last"]))
+            yield {"rule": rule, "subject": name, "facts": facts}
+
+
+def phase_findings(cortex, state, dry_run=False):
+    if not dry_run and not CS_PG_WRITER_PASSWORD:
+        log.info("findings: no vault_cs_pg_writer_password, skipped")
+        return
+    found = list(collect_findings(cortex, state))
+    if dry_run:
+        print(json.dumps({"findings": found}, indent=1))
+        return
+    sent = set(state.db.execute("SELECT rule, subject FROM findings"))
+    new = [f for f in found if (f["rule"], f["subject"]) not in sent]
+    batch = new[:MAX_SUBMIT]
+    # Also without a new finding: Cyber Sentinel shows when Engram last ran.
+    with PgTunnel(), PgTunnel.connect(CS_PG_WRITER_USER, CS_PG_WRITER_PASSWORD) as pg:
+        result = pg.execute("SELECT engram_inbox.engram_submit(%s::jsonb)", (json.dumps({"findings": batch}),)).fetchone()[0]
+    state.db.executemany("INSERT OR REPLACE INTO findings VALUES (?, ?, ?)",
+                         ((f["rule"], f["subject"], int(time.time())) for f in batch))
+    state.db.commit()
+    log.info("findings: %d found, %d handed in (%s), %d left for the next run",
+             len(found), len(batch), json.dumps(result), len(new) - len(batch))
+
+
+# ============================================================
 # Main
 # ============================================================
 
-PHASES = ("verdicts", "dns", "blocklists", "project")
+PHASES = ("verdicts", "dns", "blocklists", "project", "findings")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Sentinel Engram sync worker")
     parser.add_argument("phases", nargs="*", default=["all"], choices=PHASES + ("all",))
+    parser.add_argument("--dry-run", action="store_true", help="findings: print them, hand in nothing")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    if args.dry_run:
+        logging.getLogger().setLevel(logging.WARNING)  # only the JSON on stdout
 
     phases = []
     for p in args.phases:
-        phases.extend(["verdicts", "dns", "project", "blocklists", "project"] if p == "all" else [p])
+        phases.extend(["verdicts", "dns", "project", "blocklists", "project", "findings"] if p == "all" else [p])
 
     state = State(os.path.join(STATE_DIR, "engram_state.db"))
     cortex = Cortex(CORTEX_URL, CORTEX_USER, CORTEX_PASS)
@@ -790,6 +985,10 @@ def main():
                 phase_blocklists(cortex, state)
             elif phase == "project":
                 phase_project(cortex)
+            elif phase == "findings" and failures:
+                log.warning("findings: skipped, a phase before it failed")
+            elif phase == "findings":
+                phase_findings(cortex, state, args.dry_run)
         except Exception as exc:  # noqa: BLE001 — report and continue with the next phase
             failures.append(phase)
             log.error("%s failed: %s", phase, exc)
