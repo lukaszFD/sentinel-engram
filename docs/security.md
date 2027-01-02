@@ -2,8 +2,10 @@
 
 ## Principles
 
-- **Read-only towards Cyber Sentinel.** Engram never writes to the production platform. Its Postgres role is
-  read-only, limited to one schema of views and functions, with a statement timeout and a connection limit.
+- **Almost read-only towards Cyber Sentinel.** The Postgres role of the sync is read-only, limited to one schema of
+  views and functions, with a statement timeout and a connection limit. A second, optional role may run one function
+  that stores [findings](sync.md#findings). It reads no table and cannot change a verdict, a setting or a blocklist;
+  Cyber Sentinel checks every field and limits the number.
 - **No exposed database.** Cyber Sentinel's Postgres has no published port; Engram reaches it through an SSH local
   forward that exists only while a sync run is in progress, from a dedicated `nologin` user that may forward to that
   one address only.

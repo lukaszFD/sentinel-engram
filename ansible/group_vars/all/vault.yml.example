@@ -22,6 +22,9 @@ vault_neo4j_password: ""
 
 # --- Cyber Sentinel read access ---
 vault_cs_pg_reader_password: ""
+# Optional: hand in findings for the Engram report. The same value as
+# vault_engram_db_password in the vault.yml of Cyber Sentinel.
+vault_cs_pg_writer_password: ""
 # Dedicated ed25519 key pair for the SSH tunnel to the Pi:
 #   ssh-keygen -t ed25519 -N '' -C engram-tunnel -f engram_tunnel
 vault_cs_tunnel_private_key: |

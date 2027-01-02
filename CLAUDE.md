@@ -8,7 +8,7 @@ Sentinel Engram is the long-term memory of Cyber Sentinel (separate repo `lukasz
 graph (Vertex Synapse Cortex + Neo4j view) fed by a sync worker that reads Cyber Sentinel's Postgres through an SSH tunnel.
 
 - One Proxmox VM. **OpenTofu** (`terraform/`, provider `bpg/proxmox`) owns the VM; **Ansible** (`ansible/`) owns everything inside it.
-- Source of data: the production Cyber Sentinel (`cs_rpi5`). Engram only reads from it.
+- Source of data: the production Cyber Sentinel (`cs_rpi5`). Engram only reads from it, and hands in findings through one function (`engram_writer`).
 - Site values (Proxmox address/node/storages, VMID, VM IP, SSH user/key, Cyber Sentinel address) live only in
   `ansible/host_vars/*/local.yml` (gitignored; templates `local.yml.example`). Read them from there; never write them into
   committed files (README, docs, comments, commit messages) — the repo is public.
@@ -26,6 +26,7 @@ graph (Vertex Synapse Cortex + Neo4j view) fed by a sync worker that reads Cyber
 - `docs/` + `mkdocs.yml` — MkDocs Material site (https://lukaszfd.github.io/sentinel-engram/), pinned in `requirements-docs.txt`;
   `mkdocs build --strict` must pass. `docs/queries.md` includes `queries/*.cypher` as snippets (one source).
   Keep docs free of site values: use `<engram-ip>`, `<suffix>`, `<user>` placeholders.
+- `tests/test_findings.py` — the rules of the phase `findings` on a throwaway Cortex (docker).
 - `tests/test_engram.yml` — acceptance test (15 checks: Proxmox incl. pool usage, Nginx, closed internal ports, containers, data disk,
   Neo4j schema, sync timer, UFW, DOCKER-USER, last sync).
 

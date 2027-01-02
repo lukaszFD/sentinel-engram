@@ -127,6 +127,7 @@ cs_pg_container_ip: "10.10.10.9"
 cs_pg_port: 5432
 cs_pg_database: "cyber_intelligence"
 cs_pg_reader_user: "engram_reader"
+cs_pg_writer_user: "engram_writer"   # created by Cyber Sentinel (04.3), may only hand in findings
 cs_tunnel_user: "engram-tunnel"
 
 # ------------------------------------------------------------

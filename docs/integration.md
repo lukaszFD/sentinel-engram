@@ -1,6 +1,6 @@
 # Cyber Sentinel integration
 
-Sentinel Engram reads from Cyber Sentinel and never writes to it. This page lists every change it makes on the Cyber Sentinel side and how to move them into the Cyber Sentinel repository.
+Sentinel Engram reads from Cyber Sentinel. It can also hand in what it found, through one database function of Cyber Sentinel, and writes nothing else there. This page lists every change it makes on the Cyber Sentinel side and how to move them into the Cyber Sentinel repository.
 
 ## What playbook 07 creates on a Cyber Sentinel host
 
@@ -19,6 +19,15 @@ Nothing is created in, altered in or granted on `cyber_sentinel` or `cyber_senti
 - `postgres_db` has no published port in `docker-compose-cyber-sentinel.yml`.
 - A Docker-published port would bypass UFW, because Docker writes its own iptables rules. Limiting it to the Engram VM would need a `DOCKER-USER` rule on the Pi.
 - The tunnel exists only while a sync run is in progress. It needs no change to the Cyber Sentinel compose file or firewall, and it encrypts the connection.
+
+## Handing in findings
+
+The last phase of the sync, [`findings`](sync.md#findings), calls `engram_inbox.engram_submit()` in Cyber Sentinel's Postgres. Function and role `engram_writer` belong to Cyber Sentinel (`config/postgres/db_engram.sql`, playbook 04.3). The role can run this one function and read no table. The connection uses the same SSH tunnel: no new port, firewall rule or key.
+
+It is off until both sides have the same password:
+
+1. Cyber Sentinel: add `vault_engram_db_password` to the host's `vault.yml` (`ansible/tools/vault_add_secret.sh`) and run 04.3.
+2. Here: put the same value into `group_vars/all/vault.yml` as `vault_cs_pg_writer_password` (`ansible-vault edit`) and run `01_setup_secrets.yml`.
 
 ## Running playbook 07 on production
 
